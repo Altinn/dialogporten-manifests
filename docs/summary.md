@@ -161,7 +161,7 @@ underneath, so both platforms stay on the same numbers during the migration.
 | `graphql` | 70% | 70% | 10 |
 | `service` | 70% | 70% | 10 |
 
-`minReplicaCount` is 1 in every environment except `prod`, which patches it to 2
+`minReplicaCount` is 1 in every environment except `prod`, which patches it to 2 (4 for `web-api-eu`)
 via `scaledobject-min.yaml`.
 
 Container `resources` live in the app base at 1 CPU / 2Gi (requests == limits, as
