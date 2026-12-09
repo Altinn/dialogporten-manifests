@@ -142,7 +142,7 @@ If environment set changes, update all of:
 - Keep `components/maintenance` in at23 while maintenance mode is off. The policy adds Envoy's `custom_response` and `fault` filters to the shared `https` listener, and adding or removing them drains that listener's connections for every tenant on it. With the probe-scoped policy in place, switching to maintenance mode changes routes only.
 - Keep the at23 probe rule last: it is appended with `/spec/rules/-` after the index patches. It keeps its `backendRefs`, so without the policy the path forwards to the app like the default rule.
 - Keep percent signs out of the maintenance body: Envoy reads it as a format string.
-- The edge tenant role allows only `HTTPRoute`, `BackendTLSPolicy`, `Backend`, `BackendTrafficPolicy` and `SecurityPolicy`, and `edge-tenant-guard` requires a `BackendTrafficPolicy` to set `mergeType`, target an `HTTPRoute` and set no local rate limit. A kind or field the edge does not accept stops the whole apply for that environment, and every environment's edge artifact is published from the same commit, so add new Envoy Gateway objects through a component in the overlays that need them, not in `base`.
+- Per the platform team, the edge tenant role allows only `HTTPRoute`, `BackendTLSPolicy`, `Backend`, `BackendTrafficPolicy` and `SecurityPolicy`, and `edge-tenant-guard` requires a `BackendTrafficPolicy` to set `mergeType`, target an `HTTPRoute` and set no local rate limit. A kind or field the edge does not accept stops the whole apply for that environment, and every environment's edge artifact is published from the same commit, so add new Envoy Gateway objects through a component in the overlays that need them, not in `base`.
 
 ## Validation baseline
 Run before commit when relevant:

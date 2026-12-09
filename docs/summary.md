@@ -199,7 +199,7 @@ In maintenance mode:
 - Browser requests that need a CORS preflight, such as the GraphQL subscription stream, fail
   without the page seeing the 503: the preflight gets the 503 as well, and the response has no
   CORS headers.
-- Open `graphql/stream` connections stay open; only new requests get the 503.
+- Subscription streams already open on `graphql/stream` stay open; only new requests get the 503.
 - There is no bypass.
 
 ## Scaling model
