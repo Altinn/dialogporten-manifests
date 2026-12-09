@@ -1,5 +1,6 @@
 # Maintenance mode: every rule of the HTTPRoute answers with the maintenance
-# response instead of forwarding, so no request reaches Dialogporten.
+# response instead of forwarding, so no request reaches Dialogporten through
+# the edge.
 # Requires components/maintenance. List it after components/platform-apim, which
 # replaces the backendRefs this component removes.
 # Each rule keeps its URLRewrite filter as filters/0, because the overlays patch

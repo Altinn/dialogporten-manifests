@@ -141,6 +141,7 @@ If environment set changes, update all of:
 - List `maintenance-mode` after `platform-apim`, whose `backendRefs` patches fail once the `backendRefs` are gone. When a rule is added to the base, add it to `maintenance-mode` as well, or it keeps forwarding during maintenance.
 - Keep the at23 probe rule last: it is appended with `/spec/rules/-` after the index patches.
 - Keep percent signs out of the direct response body: Envoy reads it as a format string.
+- Name each response header once in the direct response, and leave `Content-Type` to `contentType`. Envoy Gateway collects them in one list, and a repeated name fails its validation for the whole shared gateway, which then gets no configuration updates until the route is fixed.
 - Add new Envoy Gateway kinds through a component in the overlays that need them, not in `base`. Every environment's edge artifact is published from the same commit, and an object the edge does not accept stops the whole apply for that environment.
 
 ## Validation baseline
