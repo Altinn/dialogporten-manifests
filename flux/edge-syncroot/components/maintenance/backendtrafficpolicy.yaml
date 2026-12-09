@@ -1,9 +1,13 @@
 # The maintenance response for Dialogporten. Envoy aborts every request this
 # policy covers with 503 (faultInjection), and responseOverride turns that 503
 # into the maintenance response. Status, Retry-After and body are the same as
-# the APIM maintenance response, so clients can handle both alike. Envoy reads
-# the body as a format string, where a percent sign starts a command operator,
-# so keep percent signs out of it.
+# the APIM maintenance response, so clients can handle both alike, and
+# Dialogporten-Maintenance: true tells maintenance apart from other 503s.
+# Envoy reads the body as a format string, where a percent sign starts a
+# command operator, so keep percent signs out of it.
+# Envoy Gateway writes this response into the shared https listener, not into
+# the routes, so any change to it drains that listener's connections for every
+# tenant on the edge.
 # The policy covers only the rule named maintenance-probe;
 # components/maintenance-mode widens it to the whole route. mergeType merges it
 # with the platform's gateway policy instead of replacing that policy, and
@@ -36,6 +40,8 @@ spec:
           set:
             - name: Retry-After
               value: "300"
+            - name: Dialogporten-Maintenance
+              value: "true"
         body:
           type: Inline
           inline: '{"error": "Service temporarily unavailable for maintenance. Please try again later."}'

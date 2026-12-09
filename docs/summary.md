@@ -151,10 +151,12 @@ ASP.NET routing does not (`/Health/liveness` arrives via `/`).
 ## Maintenance mode at the edge
 `flux/edge-syncroot/components/maintenance` adds the `BackendTrafficPolicy`
 `dialogporten-maintenance`. Envoy aborts every request it covers with 503 (`faultInjection`), and
-`responseOverride` turns that into HTTP 503 with `Retry-After: 300` and the JSON body
-`{"error": "Service temporarily unavailable for maintenance. Please try again later."}`, the same
-response as the APIM maintenance mode. The policy covers only the `maintenance-probe` rule, so no
-other path changes. `components/maintenance-mode` includes it and widens it to the whole
+`responseOverride` turns that into HTTP 503 with `Retry-After: 300`,
+`Dialogporten-Maintenance: true` and the JSON body
+`{"error": "Service temporarily unavailable for maintenance. Please try again later."}`. Status,
+`Retry-After` and body are the same as in the APIM maintenance mode, and the
+`Dialogporten-Maintenance` header lets clients such as the BFF tell maintenance apart from other
+503s. The policy covers only the `maintenance-probe` rule, so no other path changes. `components/maintenance-mode` includes it and widens it to the whole
 `HTTPRoute`, so no request reaches Dialogporten through the edge, including on rules added later.
 Only `at23` has `components/maintenance` and the probe rule so far, so only at23 can use
 maintenance mode. Another environment first needs both, in a change of its own, and a probe that
@@ -186,10 +188,11 @@ for i in $(seq 200); do curl -s -o /dev/null -w '%{http_code}\n' https://platfor
 for i in $(seq 200); do curl -s -o /dev/null -w '%{http_code}\n' -X POST https://platform.at23.altinn.cloud/dialogporten/graphql; done | sort | uniq -c
 ```
 
-Start the maintenance work only when both single requests return 503 with `Retry-After: 300` and
-the maintenance body, and all 200 repeated requests of each check return 503. After turning
-maintenance mode off, Dialogporten is reachable again once every request returns its own response:
-200 with the health report from `/health`, and 401 from the `/graphql` request above.
+Start the maintenance work only when both single requests return 503 with `Retry-After: 300`,
+`Dialogporten-Maintenance: true` and the maintenance body, and all 200 repeated requests of each
+check return 503. After turning maintenance mode off, Dialogporten is reachable again once every
+request returns its own response: 200 with the health report from `/health`, and 401 from the
+`/graphql` request above.
 
 The policy always covers `/dialogporten/maintenance-probe` in at23, so the response can be checked
 without maintenance mode:
@@ -198,23 +201,27 @@ without maintenance mode:
 curl -si https://platform.at23.altinn.cloud/dialogporten/maintenance-probe
 ```
 
-- 503 with `Retry-After: 300`, `Content-Type: application/json` and the maintenance body: the
-  policy works.
-- 503 without `Retry-After` or without the body: the abort is in place, but the response override
-  did not replace it.
+- 503 with `Retry-After: 300`, `Dialogporten-Maintenance: true`, `Content-Type: application/json`
+  and the maintenance body: the policy works.
+- 503 without `Retry-After` or `Dialogporten-Maintenance`, or without the body: the abort is in
+  place, but the response override did not replace it.
 - 404 from the app: the policy is not in effect, and the rule forwards like the default rule.
 
-The policy adds Envoy's `custom_response` and `fault` filters to the shared `https` listener. Envoy
-drains that listener's connections for every tenant on it when the filters first appear and when
-they are removed, so keep `components/maintenance` in place while maintenance mode is off.
-Switching to `components/maintenance-mode` then changes routes only.
+The policy adds Envoy's `custom_response` and `fault` filters to the shared `https` listener, and
+Envoy Gateway writes the maintenance response into that listener, not into the routes. Envoy drains
+the listener's connections for every tenant on it when the filters first appear, when they are
+removed and whenever the response changes. A drain also closes long-lived connections, such as open
+`graphql/stream` subscriptions, so announce such a change to the platform team and the other edge
+tenants before merging it. Keep `components/maintenance` in place while maintenance mode is off:
+switching to `components/maintenance-mode` then changes routes only, with no drain.
 
 In maintenance mode:
 - Health checks through the edge, such as `/dialogporten/health`, get the 503 too.
 - Browser requests that need a CORS preflight, such as the GraphQL subscription stream, fail
   without the page seeing the 503: the preflight gets the 503 as well, and the response has no
   CORS headers.
-- Subscription streams already open on `graphql/stream` stay open; only new requests get the 503.
+- Subscription streams already open on `graphql/stream` when maintenance mode starts stay open;
+  only new requests get the 503.
 - There is no bypass.
 
 ## Scaling model
