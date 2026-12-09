@@ -1,0 +1,6 @@
+# Adds the maintenance response (HTTPRouteFilter dialogporten-maintenance). It
+# changes no route by itself: components/maintenance-mode points the rules at it.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+resources:
+  - httproutefilter.yaml

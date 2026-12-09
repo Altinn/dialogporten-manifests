@@ -1,0 +1,34 @@
+# Maintenance mode: every rule of the HTTPRoute answers with the maintenance
+# response instead of forwarding, so no request reaches Dialogporten.
+# Requires components/maintenance. List it after components/platform-apim, which
+# replaces the backendRefs this component removes.
+# Each rule keeps its URLRewrite filter as filters/0, because the overlays patch
+# that index after the components are applied. Envoy Gateway ignores a rewrite
+# on a rule that answers directly.
+apiVersion: kustomize.config.k8s.io/v1alpha1
+kind: Component
+patches:
+  - target:
+      kind: HTTPRoute
+      name: dialogporten
+    patch: |-
+      - op: remove
+        path: /spec/rules/0/backendRefs
+      - op: add
+        path: /spec/rules/0/filters/-
+        value: &maintenance
+          type: ExtensionRef
+          extensionRef:
+            group: gateway.envoyproxy.io
+            kind: HTTPRouteFilter
+            name: dialogporten-maintenance
+      - op: remove
+        path: /spec/rules/1/backendRefs
+      - op: add
+        path: /spec/rules/1/filters/-
+        value: *maintenance
+      - op: remove
+        path: /spec/rules/2/backendRefs
+      - op: add
+        path: /spec/rules/2/filters/-
+        value: *maintenance

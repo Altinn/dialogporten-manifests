@@ -9,7 +9,7 @@ This repo now separates workload definitions, environment overlays, and Flux wir
 - `manifests/environments/<env>/apps/<app>/`: Per-env app overlays that patch app bases.
 - `manifests/environments/<env>/migration/`: The database migration `Job` (`manifests/jobs/web-api-migration-job/base/`) with the env's patch and migration-bundle image tag. See [Database migrations](#database-migrations).
 - `flux/syncroot/`: Bootstrap namespace + `OCIRepository` + two Kustomizations: `dialogporten-migration` selects `./environments/<env>/migration`, and `dialogporten-apps` selects `./environments/<env>` within the manifests artifact. The `at23` overlay also has the `Receiver` for on-demand reconcile, makes `dialogporten-apps` wait for its rollout (see [Rollout health in at23](#rollout-health-in-at23)), and sends rollout results to `Altinn/dialogporten` (see [Flux results in at23](#flux-results-in-at23)).
-- `flux/edge-syncroot/`: Edge proxy routing (Envoy Gateway `Backend`, `BackendTLSPolicy`, `HTTPRoute`). The base uses `*.placeholder.invalid` hostnames; each `<env>` overlay patches the public hostname and the backend hostname. `tt02` and `prod` include `components/platform-apim`, which sends traffic to the old APIM through the platform-owned `platform/platform-upstream` `Backend` (and its `BackendTLSPolicy`); APIM strips the `/dialogporten` prefix, so those routes do not rewrite GraphQL paths. `dp-dis-upstream` is still rendered there, unused, so cutover is removing the component. Published as `dialogporten/edge-syncroot:<env>`.
+- `flux/edge-syncroot/`: Edge proxy routing (Envoy Gateway `Backend`, `BackendTLSPolicy`, `HTTPRoute`). The base uses `*.placeholder.invalid` hostnames; each `<env>` overlay patches the public hostname and the backend hostname. `tt02` and `prod` include `components/platform-apim`, which sends traffic to the old APIM through the platform-owned `platform/platform-upstream` `Backend` (and its `BackendTLSPolicy`); APIM strips the `/dialogporten` prefix, so those routes do not rewrite GraphQL paths. `dp-dis-upstream` is still rendered there, unused, so cutover is removing the component. `at23` also includes `components/maintenance`; see [Maintenance mode at the edge](#maintenance-mode-at-the-edge). Published as `dialogporten/edge-syncroot:<env>`.
 - `manifests/common/base/feature-metrics-collector.yaml`: OpenTelemetry Collector that sends the web APIs' feature metrics (cost allocation) to `dp-be-<env>-applicationInsights`, since the platform collector drops logs below Warning. Its image is pinned in the manifest, not in the env `images:` block.
 
 ## Flow
@@ -147,6 +147,34 @@ API, so availability checks from outside (for example through the dis edge) can 
 `web-api-so`'s health via the `/` route. The split keeps node traffic off the API; it does not
 keep other callers off the probe paths, because Linkerd matches paths case-sensitively and
 ASP.NET routing does not (`/Health/liveness` arrives via `/`).
+
+## Maintenance mode at the edge
+`flux/edge-syncroot/components/maintenance` adds the `HTTPRouteFilter` `dialogporten-maintenance`:
+HTTP 503 with `Retry-After: 300` and the JSON body
+`{"error": "Service temporarily unavailable for maintenance. Please try again later."}`, the same
+response as the APIM maintenance mode. `components/maintenance-mode` points every rule of the
+`HTTPRoute` at it instead of the backend, so no request reaches Dialogporten through the edge.
+Only `at23` includes `components/maintenance` so far.
+
+To turn maintenance mode on, add `../components/maintenance-mode` to the overlay's `components`,
+after `../components/maintenance` and after `../components/platform-apim` where the overlay has it,
+and merge. To turn it off, remove the line and merge. A change applies when the edge fetches the
+new artifact: `publish-edge-syncroot` pushes it within about two minutes of the merge, and the
+edge checks for a new artifact every 5 minutes, so allow about 7 minutes.
+
+`/dialogporten/maintenance-probe` in at23 always returns the maintenance response, so the response
+can be checked without maintenance mode:
+
+```sh
+curl -si https://platform.at23.altinn.cloud/dialogporten/maintenance-probe
+```
+
+In maintenance mode:
+- Health checks through the edge, such as `/dialogporten/health`, get the 503 too.
+- Browser requests that need a CORS preflight, such as the GraphQL subscription stream, fail
+  without the page seeing the 503: the preflight gets the 503 as well, and the response has no
+  CORS headers.
+- There is no bypass.
 
 ## Scaling model
 Apps autoscale with KEDA (`ScaledObject`, `keda.sh/v1alpha1`) rather than a plain

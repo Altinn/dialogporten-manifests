@@ -9,7 +9,7 @@ This repository stores Dialogporten Flux manifests and wiring after the `main` r
 - `manifests/environments/<env>/apps/<app>/`: per-env app overlays (patch-only).
 - `manifests/environments/<env>/migration/`: the database migration `Job` for the env, applied by its own Flux Kustomization. See [Migration ordering](#migration-ordering).
 - `flux/syncroot/`: bootstrap wiring that selects `flux-system/<env>`, with two Flux Kustomizations: `dialogporten-migration` and `dialogporten-apps`. The `at23` overlay also has the `Receiver` for on-demand reconcile, makes `dialogporten-apps` wait for its rollout, and sends rollout results to `Altinn/dialogporten`. See [Rollout health checks](#rollout-health-checks) and [Flux results](#flux-results).
-- `flux/edge-syncroot/`: edge proxy routes (`Backend`, `BackendTLSPolicy`, `HTTPRoute`) per environment. The base uses `*.placeholder.invalid` hostnames and every `<env>` overlay must patch all of them; the `publish-edge-syncroot` job fails if any placeholder survives. `tt02` and `prod` include `components/platform-apim`, which routes through the old APIM via the platform-owned `platform/platform-upstream` `Backend`; reference it, do not redefine it. The cross-namespace `backendRef` needs a `ReferenceGrant` in the `platform` namespace.
+- `flux/edge-syncroot/`: edge proxy routes (`Backend`, `BackendTLSPolicy`, `HTTPRoute`) per environment. The base uses `*.placeholder.invalid` hostnames and every `<env>` overlay must patch all of them; the `publish-edge-syncroot` job fails if any placeholder survives. `tt02` and `prod` include `components/platform-apim`, which routes through the old APIM via the platform-owned `platform/platform-upstream` `Backend`; reference it, do not redefine it. The cross-namespace `backendRef` needs a `ReferenceGrant` in the `platform` namespace. `at23` includes `components/maintenance` (the `HTTPRouteFilter` with the maintenance response) and has a probe rule for it; `components/maintenance-mode` turns maintenance mode on. See [Edge maintenance mode](#edge-maintenance-mode).
 - `.github/workflows/publish-flux-artifacts.yml`: publishes OCI artifacts for syncroot and app manifests.
 - `.github/workflows/workflow-send-ci-cd-status-slack-message.yml`: reusable failure alerts for image-tag updates and artifact publishing.
 
@@ -135,6 +135,13 @@ If environment set changes, update all of:
   `dialogporten-health` route in `manifests/common/base/linkerd-policies.yaml`, or the kubelet
   gets 403 on it and that probe fails. Linkerd matches paths case-sensitively and ASP.NET does
   not, so `/Health/liveness` still arrives via `/`: the split is not access control.
+
+## Edge maintenance mode
+- `components/maintenance-mode` removes each rule's `backendRefs` and appends an `ExtensionRef` to the `dialogporten-maintenance` `HTTPRouteFilter`. Keep each rule's `URLRewrite` as `filters/0`: the overlays patch `filters/0/urlRewrite/hostname` by index after the components are applied. Envoy Gateway answers directly and ignores the rewrite. See `docs/summary.md#maintenance-mode-at-the-edge`.
+- List `maintenance-mode` after `platform-apim`, whose `backendRefs` patches fail once the `backendRefs` are gone. When a rule is added to the base, add it to `maintenance-mode` as well, or it keeps forwarding during maintenance.
+- Keep the at23 probe rule last: it is appended with `/spec/rules/-` after the index patches.
+- Keep percent signs out of the direct response body: Envoy reads it as a format string.
+- Add new Envoy Gateway kinds through a component in the overlays that need them, not in `base`. Every environment's edge artifact is published from the same commit, and an object the edge does not accept stops the whole apply for that environment.
 
 ## Validation baseline
 Run before commit when relevant:

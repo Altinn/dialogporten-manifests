@@ -3,6 +3,9 @@ apiVersion: kustomize.config.k8s.io/v1beta1
 kind: Kustomization
 resources:
   - ../base
+# For maintenance mode, add ../components/maintenance-mode after maintenance.
+components:
+  - ../components/maintenance
 patches:
   - target:
       kind: Backend
@@ -34,3 +37,29 @@ patches:
       - op: replace
         path: /spec/rules/2/filters/0/urlRewrite/hostname
         value: dialogporten.at23.dis-core.altinn.cloud
+  # Answers one exact path with the maintenance response, so the response can be
+  # checked without maintenance mode. The rule has the shape maintenance mode gives
+  # the default rule. It is appended last, after the index patches above.
+  - target:
+      kind: HTTPRoute
+      name: dialogporten
+    patch: |-
+      - op: add
+        path: /spec/rules/-
+        value:
+          name: maintenance-probe
+          matches:
+            - path:
+                type: Exact
+                value: /dialogporten/maintenance-probe
+          filters:
+            - type: URLRewrite
+              urlRewrite:
+                hostname: dialogporten.at23.dis-core.altinn.cloud
+            - type: ExtensionRef
+              extensionRef:
+                group: gateway.envoyproxy.io
+                kind: HTTPRouteFilter
+                name: dialogporten-maintenance
+          timeouts:
+            request: 60s
