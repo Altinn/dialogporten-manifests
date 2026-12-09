@@ -9,7 +9,7 @@ This repo now separates workload definitions, environment overlays, and Flux wir
 - `manifests/environments/<env>/apps/<app>/`: Per-env app overlays that patch app bases.
 - `manifests/environments/<env>/migration/`: The database migration `Job` (`manifests/jobs/web-api-migration-job/base/`) with the env's patch and migration-bundle image tag. See [Database migrations](#database-migrations).
 - `flux/syncroot/`: Bootstrap namespace + `OCIRepository` + two Kustomizations: `dialogporten-migration` selects `./environments/<env>/migration`, and `dialogporten-apps` selects `./environments/<env>` within the manifests artifact. The `at23` overlay also has the `Receiver` for on-demand reconcile, makes `dialogporten-apps` wait for its rollout (see [Rollout health in at23](#rollout-health-in-at23)), and sends rollout results to `Altinn/dialogporten` (see [Flux results in at23](#flux-results-in-at23)).
-- `flux/edge-syncroot/`: Edge proxy routing (Envoy Gateway `Backend`, `BackendTLSPolicy`, `HTTPRoute`). The base uses `*.placeholder.invalid` hostnames; each `<env>` overlay patches the public hostname and the backend hostname. `tt02` and `prod` include `components/platform-apim`, which sends traffic to the old APIM through the platform-owned `platform/platform-upstream` `Backend` (and its `BackendTLSPolicy`); APIM strips the `/dialogporten` prefix, so those routes do not rewrite GraphQL paths. `dp-dis-upstream` is still rendered there, unused, so cutover is removing the component. Published as `dialogporten/edge-syncroot:<env>`.
+- `flux/edge-syncroot/`: Edge proxy routing (Envoy Gateway `Backend`, `BackendTLSPolicy`, `HTTPRoute`). The base uses `*.placeholder.invalid` hostnames; each `<env>` overlay patches the public hostname and the backend hostname. `tt02` and `prod` include `components/platform-apim`, which sends traffic to the old APIM through the platform-owned `platform/platform-upstream` `Backend` (and its `BackendTLSPolicy`); APIM strips the `/dialogporten` prefix, so those routes do not rewrite GraphQL paths. `dp-dis-upstream` is still rendered there, unused, so cutover is removing the component. `at23` also includes `components/maintenance`; see [Maintenance mode at the edge](#maintenance-mode-at-the-edge). Published as `dialogporten/edge-syncroot:<env>`.
 - `manifests/common/base/feature-metrics-collector.yaml`: OpenTelemetry Collector that sends the web APIs' feature metrics (cost allocation) to `dp-be-<env>-applicationInsights`, since the platform collector drops logs below Warning. Its image is pinned in the manifest, not in the env `images:` block.
 
 ## Flow
@@ -147,6 +147,84 @@ API, so availability checks from outside (for example through the dis edge) can 
 `web-api-so`'s health via the `/` route. The split keeps node traffic off the API; it does not
 keep other callers off the probe paths, because Linkerd matches paths case-sensitively and
 ASP.NET routing does not (`/Health/liveness` arrives via `/`).
+
+## Maintenance mode at the edge
+`flux/edge-syncroot/components/maintenance` adds the `BackendTrafficPolicy`
+`dialogporten-maintenance`. Envoy aborts every request it covers with 503 (`faultInjection`), and
+`responseOverride` turns that into HTTP 503 with `Retry-After: 300`,
+`Dialogporten-Maintenance: true` and the JSON body
+`{"error": "Service temporarily unavailable for maintenance. Please try again later."}`. Status,
+`Retry-After` and body are the same as in the APIM maintenance mode, and the
+`Dialogporten-Maintenance` header lets clients such as the BFF tell maintenance apart from other
+503s. The policy covers only the `maintenance-probe` rule, so no other path changes. `components/maintenance-mode` includes it and widens it to the whole
+`HTTPRoute`, so no request reaches Dialogporten through the edge, including on rules added later.
+Only `at23` has `components/maintenance` and the probe rule so far, so only at23 can use
+maintenance mode. Another environment first needs both, in a change of its own, and a probe that
+returns the maintenance response on its own hostname. Without the probe rule the policy has no
+target, so turning maintenance mode on and off there would each drain the shared listener, as
+described below, with no probe to check first.
+
+To turn maintenance mode on, replace `../components/maintenance` with
+`../components/maintenance-mode` in the overlay's `components`, and merge. To turn it off, restore
+the line and merge. Do not turn it on before the probe below returns the full maintenance response.
+A change applies when the edge fetches the new artifact: `publish-edge-syncroot` pushes it within
+about two minutes of the merge, and the edge checks for a new artifact every 5 minutes, so expect
+about 7 minutes after the merge. A stalled sync takes longer, so check the state instead of waiting
+it out, on paths that normally reach Dialogporten. The probe below answers 503 in both states, so
+it shows nothing here.
+
+```sh
+curl -si https://platform.at23.altinn.cloud/dialogporten/health
+curl -si -X POST https://platform.at23.altinn.cloud/dialogporten/graphql
+```
+
+The edge runs several Envoy replicas. One that has lost its connection to Envoy Gateway keeps its
+old routes until it reconnects, so one request can get the new state while another replica still
+has the old one. Repeat each check on new connections, enough times to reach every replica with
+high probability, and count the status codes together with the `Dialogporten-Maintenance` header:
+
+```sh
+check() { for i in $(seq 200); do curl -s -o /dev/null -D - "$@" | tr -d '\r' | awk 'NR == 1 {s = $2} tolower($1) == "dialogporten-maintenance:" {m = $2} END {print s, m}'; done | sort | uniq -c; }
+check https://platform.at23.altinn.cloud/dialogporten/health
+check -X POST https://platform.at23.altinn.cloud/dialogporten/graphql
+```
+
+Start the maintenance work only when both single requests return 503 with `Retry-After: 300`,
+`Dialogporten-Maintenance: true` and the maintenance body, and every line of both repeated checks
+reads `503 true`. A bare `503` line means that a replica still forwards requests, and they fail
+upstream. After turning maintenance mode off, Dialogporten is reachable again once every line reads
+`200` for `/health` and `401` for `/graphql`, and the single `/health` request returns the health
+report.
+
+The policy always covers `/dialogporten/maintenance-probe` in at23, so the response can be checked
+without maintenance mode:
+
+```sh
+curl -si https://platform.at23.altinn.cloud/dialogporten/maintenance-probe
+```
+
+- 503 with `Retry-After: 300`, `Dialogporten-Maintenance: true`, `Content-Type: application/json`
+  and the maintenance body: the policy works.
+- 503 without `Retry-After` or `Dialogporten-Maintenance`, or without the body: the abort is in
+  place, but the response override did not replace it.
+- 404 from the app: the policy is not in effect, and the rule forwards like the default rule.
+
+The policy adds Envoy's `custom_response` and `fault` filters to the shared `https` listener, and
+Envoy Gateway writes the maintenance response into that listener, not into the routes. Envoy drains
+the listener's connections for every tenant on it when the filters first appear, when they are
+removed and whenever the response changes. A drain also closes long-lived connections, such as open
+`graphql/stream` subscriptions, so announce such a change to the platform team and the other edge
+tenants before merging it. Keep `components/maintenance` in place while maintenance mode is off:
+switching to `components/maintenance-mode` then changes routes only, with no drain.
+
+In maintenance mode:
+- Health checks through the edge, such as `/dialogporten/health`, get the 503 too.
+- Browser requests that need a CORS preflight, such as the GraphQL subscription stream, fail
+  without the page seeing the 503: the preflight gets the 503 as well, and the response has no
+  CORS headers.
+- Subscription streams already open on `graphql/stream` when maintenance mode starts stay open;
+  only new requests get the 503.
+- There is no bypass.
 
 ## Scaling model
 Apps autoscale with KEDA (`ScaledObject`, `keda.sh/v1alpha1`) rather than a plain
