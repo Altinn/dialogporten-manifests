@@ -160,7 +160,18 @@ To turn maintenance mode on, add `../components/maintenance-mode` to the overlay
 after `../components/maintenance` and after `../components/platform-apim` where the overlay has it,
 and merge. To turn it off, remove the line and merge. A change applies when the edge fetches the
 new artifact: `publish-edge-syncroot` pushes it within about two minutes of the merge, and the
-edge checks for a new artifact every 5 minutes, so allow about 7 minutes.
+edge checks for a new artifact every 5 minutes, so expect about 7 minutes. A stalled sync takes
+longer, so check the state instead of waiting it out, on paths that normally reach Dialogporten.
+The probe below answers 503 in both states, so it shows nothing here.
+
+```sh
+curl -si https://platform.at23.altinn.cloud/dialogporten/health
+curl -si -X POST https://platform.at23.altinn.cloud/dialogporten/graphql
+```
+
+Start the maintenance work only when both return 503 with `Retry-After: 300` and the maintenance
+body. After turning maintenance mode off, Dialogporten is reachable again once both return its own
+responses: 200 with the health report from `/health`, and 401 from the `/graphql` request above.
 
 `/dialogporten/maintenance-probe` in at23 always returns the maintenance response, so the response
 can be checked without maintenance mode:
