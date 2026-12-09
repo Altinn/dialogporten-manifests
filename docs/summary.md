@@ -181,18 +181,20 @@ curl -si -X POST https://platform.at23.altinn.cloud/dialogporten/graphql
 The edge runs several Envoy replicas. One that has lost its connection to Envoy Gateway keeps its
 old routes until it reconnects, so one request can get the new state while another replica still
 has the old one. Repeat each check on new connections, enough times to reach every replica with
-high probability, and count the status codes:
+high probability, and count the status codes together with the `Dialogporten-Maintenance` header:
 
 ```sh
-for i in $(seq 200); do curl -s -o /dev/null -w '%{http_code}\n' https://platform.at23.altinn.cloud/dialogporten/health; done | sort | uniq -c
-for i in $(seq 200); do curl -s -o /dev/null -w '%{http_code}\n' -X POST https://platform.at23.altinn.cloud/dialogporten/graphql; done | sort | uniq -c
+check() { for i in $(seq 200); do curl -s -o /dev/null -D - "$@" | tr -d '\r' | awk 'NR == 1 {s = $2} tolower($1) == "dialogporten-maintenance:" {m = $2} END {print s, m}'; done | sort | uniq -c; }
+check https://platform.at23.altinn.cloud/dialogporten/health
+check -X POST https://platform.at23.altinn.cloud/dialogporten/graphql
 ```
 
 Start the maintenance work only when both single requests return 503 with `Retry-After: 300`,
-`Dialogporten-Maintenance: true` and the maintenance body, and all 200 repeated requests of each
-check return 503. After turning maintenance mode off, Dialogporten is reachable again once every
-request returns its own response: 200 with the health report from `/health`, and 401 from the
-`/graphql` request above.
+`Dialogporten-Maintenance: true` and the maintenance body, and every line of both repeated checks
+reads `503 true`. A bare `503` line means that a replica still forwards requests, and they fail
+upstream. After turning maintenance mode off, Dialogporten is reachable again once every line reads
+`200` for `/health` and `401` for `/graphql`, and the single `/health` request returns the health
+report.
 
 The policy always covers `/dialogporten/maintenance-probe` in at23, so the response can be checked
 without maintenance mode:
