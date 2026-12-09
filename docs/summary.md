@@ -156,25 +156,40 @@ ASP.NET routing does not (`/Health/liveness` arrives via `/`).
 response as the APIM maintenance mode. The policy covers only the `maintenance-probe` rule, so no
 other path changes. `components/maintenance-mode` includes it and widens it to the whole
 `HTTPRoute`, so no request reaches Dialogporten through the edge, including on rules added later.
-Only `at23` includes `components/maintenance` so far.
+Only `at23` has `components/maintenance` and the probe rule so far, so only at23 can use
+maintenance mode. Another environment first needs both, in a change of its own, and a probe that
+returns the maintenance response on its own hostname. Without the probe rule the policy has no
+target, so turning maintenance mode on and off there would each drain the shared listener, as
+described below, with no probe to check first.
 
 To turn maintenance mode on, replace `../components/maintenance` with
-`../components/maintenance-mode` in the overlay's `components` (an overlay without
-`components/maintenance` adds it), and merge. To turn it off, restore the line and merge. Do not
-turn it on before the probe below returns the full maintenance response. A change applies when the
-edge fetches the new artifact: `publish-edge-syncroot` pushes it within about two minutes of the
-merge, and the edge checks for a new artifact every 5 minutes, so expect about 7 minutes after the
-merge. A stalled sync takes longer, so check the state instead of waiting it out, on paths that
-normally reach Dialogporten. The probe below answers 503 in both states, so it shows nothing here.
+`../components/maintenance-mode` in the overlay's `components`, and merge. To turn it off, restore
+the line and merge. Do not turn it on before the probe below returns the full maintenance response.
+A change applies when the edge fetches the new artifact: `publish-edge-syncroot` pushes it within
+about two minutes of the merge, and the edge checks for a new artifact every 5 minutes, so expect
+about 7 minutes after the merge. A stalled sync takes longer, so check the state instead of waiting
+it out, on paths that normally reach Dialogporten. The probe below answers 503 in both states, so
+it shows nothing here.
 
 ```sh
 curl -si https://platform.at23.altinn.cloud/dialogporten/health
 curl -si -X POST https://platform.at23.altinn.cloud/dialogporten/graphql
 ```
 
-Start the maintenance work only when both return 503 with `Retry-After: 300` and the maintenance
-body. After turning maintenance mode off, Dialogporten is reachable again once both return its own
-responses: 200 with the health report from `/health`, and 401 from the `/graphql` request above.
+The edge runs several Envoy replicas. One that has lost its connection to Envoy Gateway keeps its
+old routes until it reconnects, so one request can get the new state while another replica still
+has the old one. Repeat each check on new connections, enough times to reach every replica with
+high probability, and count the status codes:
+
+```sh
+for i in $(seq 200); do curl -s -o /dev/null -w '%{http_code}\n' https://platform.at23.altinn.cloud/dialogporten/health; done | sort | uniq -c
+for i in $(seq 200); do curl -s -o /dev/null -w '%{http_code}\n' -X POST https://platform.at23.altinn.cloud/dialogporten/graphql; done | sort | uniq -c
+```
+
+Start the maintenance work only when both single requests return 503 with `Retry-After: 300` and
+the maintenance body, and all 200 repeated requests of each check return 503. After turning
+maintenance mode off, Dialogporten is reachable again once every request returns its own response:
+200 with the health report from `/health`, and 401 from the `/graphql` request above.
 
 The policy always covers `/dialogporten/maintenance-probe` in at23, so the response can be checked
 without maintenance mode:
