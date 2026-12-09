@@ -149,20 +149,23 @@ keep other callers off the probe paths, because Linkerd matches paths case-sensi
 ASP.NET routing does not (`/Health/liveness` arrives via `/`).
 
 ## Maintenance mode at the edge
-`flux/edge-syncroot/components/maintenance` adds the `HTTPRouteFilter` `dialogporten-maintenance`:
-HTTP 503 with `Retry-After: 300` and the JSON body
+`flux/edge-syncroot/components/maintenance` adds the `BackendTrafficPolicy`
+`dialogporten-maintenance`. Envoy aborts every request it covers with 503 (`faultInjection`), and
+`responseOverride` turns that into HTTP 503 with `Retry-After: 300` and the JSON body
 `{"error": "Service temporarily unavailable for maintenance. Please try again later."}`, the same
-response as the APIM maintenance mode. `components/maintenance-mode` points every rule of the
-`HTTPRoute` at it instead of the backend, so no request reaches Dialogporten through the edge.
+response as the APIM maintenance mode. The policy covers only the `maintenance-probe` rule, so no
+other path changes. `components/maintenance-mode` includes it and widens it to the whole
+`HTTPRoute`, so no request reaches Dialogporten through the edge, including on rules added later.
 Only `at23` includes `components/maintenance` so far.
 
-To turn maintenance mode on, add `../components/maintenance-mode` to the overlay's `components`,
-after `../components/maintenance` and after `../components/platform-apim` where the overlay has it,
-and merge. To turn it off, remove the line and merge. A change applies when the edge fetches the
-new artifact: `publish-edge-syncroot` pushes it within about two minutes of the merge, and the
-edge checks for a new artifact every 5 minutes, so expect about 7 minutes. A stalled sync takes
-longer, so check the state instead of waiting it out, on paths that normally reach Dialogporten.
-The probe below answers 503 in both states, so it shows nothing here.
+To turn maintenance mode on, replace `../components/maintenance` with
+`../components/maintenance-mode` in the overlay's `components` (an overlay without
+`components/maintenance` adds it), and merge. To turn it off, restore the line and merge. Do not
+turn it on before the probe below returns the full maintenance response. A change applies when the
+edge fetches the new artifact: `publish-edge-syncroot` pushes it within about two minutes of the
+merge, and the edge checks for a new artifact every 5 minutes, so expect about 7 minutes after the
+merge. A stalled sync takes longer, so check the state instead of waiting it out, on paths that
+normally reach Dialogporten. The probe below answers 503 in both states, so it shows nothing here.
 
 ```sh
 curl -si https://platform.at23.altinn.cloud/dialogporten/health
@@ -173,18 +176,30 @@ Start the maintenance work only when both return 503 with `Retry-After: 300` and
 body. After turning maintenance mode off, Dialogporten is reachable again once both return its own
 responses: 200 with the health report from `/health`, and 401 from the `/graphql` request above.
 
-`/dialogporten/maintenance-probe` in at23 always returns the maintenance response, so the response
-can be checked without maintenance mode:
+The policy always covers `/dialogporten/maintenance-probe` in at23, so the response can be checked
+without maintenance mode:
 
 ```sh
 curl -si https://platform.at23.altinn.cloud/dialogporten/maintenance-probe
 ```
+
+- 503 with `Retry-After: 300`, `Content-Type: application/json` and the maintenance body: the
+  policy works.
+- 503 without `Retry-After` or without the body: the abort is in place, but the response override
+  did not replace it.
+- 404 from the app: the policy is not in effect, and the rule forwards like the default rule.
+
+The policy adds Envoy's `custom_response` and `fault` filters to the shared `https` listener. Envoy
+drains that listener's connections for every tenant on it when the filters first appear and when
+they are removed, so keep `components/maintenance` in place while maintenance mode is off.
+Switching to `components/maintenance-mode` then changes routes only.
 
 In maintenance mode:
 - Health checks through the edge, such as `/dialogporten/health`, get the 503 too.
 - Browser requests that need a CORS preflight, such as the GraphQL subscription stream, fail
   without the page seeing the 503: the preflight gets the 503 as well, and the response has no
   CORS headers.
+- Open `graphql/stream` connections stay open; only new requests get the 503.
 - There is no bypass.
 
 ## Scaling model

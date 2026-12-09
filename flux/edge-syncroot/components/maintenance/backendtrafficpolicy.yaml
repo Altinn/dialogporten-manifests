@@ -1,0 +1,41 @@
+# The maintenance response for Dialogporten. Envoy aborts every request this
+# policy covers with 503 (faultInjection), and responseOverride turns that 503
+# into the maintenance response. Status, Retry-After and body are the same as
+# the APIM maintenance response, so clients can handle both alike. Envoy reads
+# the body as a format string, where a percent sign starts a command operator,
+# so keep percent signs out of it.
+# The policy covers only the rule named maintenance-probe;
+# components/maintenance-mode widens it to the whole route. mergeType merges it
+# with the platform's gateway policy instead of replacing that policy, and
+# edge-tenant-guard requires it.
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  name: dialogporten-maintenance
+  namespace: product-dialogporten
+spec:
+  targetRefs:
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      name: dialogporten
+      sectionName: maintenance-probe
+  mergeType: StrategicMerge
+  faultInjection:
+    abort:
+      httpStatus: 503
+      percentage: 100
+  responseOverride:
+    - match:
+        statusCodes:
+          - type: Value
+            value: 503
+      response:
+        statusCode: 503
+        contentType: application/json
+        header:
+          set:
+            - name: Retry-After
+              value: "300"
+        body:
+          type: Inline
+          inline: '{"error": "Service temporarily unavailable for maintenance. Please try again later."}'

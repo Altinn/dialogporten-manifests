@@ -1,35 +1,20 @@
-# Maintenance mode: every rule of the HTTPRoute answers with the maintenance
-# response instead of forwarding, so no request reaches Dialogporten through
-# the edge.
-# Requires components/maintenance. List it after components/platform-apim, which
-# replaces the backendRefs this component removes.
-# Each rule keeps its URLRewrite filter as filters/0, because the overlays patch
-# that index after the components are applied. Envoy Gateway ignores a rewrite
-# on a rule that answers directly.
+# Maintenance mode: the maintenance policy covers every rule of the HTTPRoute,
+# so Envoy answers every request with the maintenance response and none reaches
+# Dialogporten through the edge. Rules added to the route later are covered too.
+# It includes components/maintenance, so list it instead of that component,
+# never next to it: kustomize then fails on the duplicate policy.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
+components:
+  - ../maintenance
 patches:
   - target:
-      kind: HTTPRoute
-      name: dialogporten
+      kind: BackendTrafficPolicy
+      name: dialogporten-maintenance
     patch: |-
-      - op: remove
-        path: /spec/rules/0/backendRefs
-      - op: add
-        path: /spec/rules/0/filters/-
-        value: &maintenance
-          type: ExtensionRef
-          extensionRef:
-            group: gateway.envoyproxy.io
-            kind: HTTPRouteFilter
-            name: dialogporten-maintenance
-      - op: remove
-        path: /spec/rules/1/backendRefs
-      - op: add
-        path: /spec/rules/1/filters/-
-        value: *maintenance
-      - op: remove
-        path: /spec/rules/2/backendRefs
-      - op: add
-        path: /spec/rules/2/filters/-
-        value: *maintenance
+      - op: replace
+        path: /spec/targetRefs
+        value:
+          - group: gateway.networking.k8s.io
+            kind: HTTPRoute
+            name: dialogporten

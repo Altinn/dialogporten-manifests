@@ -1,6 +1,10 @@
-# Adds the maintenance response (HTTPRouteFilter dialogporten-maintenance). It
-# changes no route by itself: components/maintenance-mode points the rules at it.
+# Adds the maintenance policy (BackendTrafficPolicy dialogporten-maintenance)
+# for the HTTPRoute rule named maintenance-probe only, so no other path
+# changes. Without such a rule the policy covers nothing.
+# Keep it in place while maintenance mode is off: the policy adds Envoy filters
+# to the shared listener, and adding or removing them drains the listener's
+# connections for every tenant on it.
 apiVersion: kustomize.config.k8s.io/v1alpha1
 kind: Component
 resources:
-  - httproutefilter.yaml
+  - backendtrafficpolicy.yaml
