@@ -7,4 +7,4 @@ patches:
   - path: env.yaml
 images:
   - name: ghcr.io/altinn/dialogporten-migration-bundle
-    newTag: 1.129.0-a6eaa5c
+    newTag: 1.129.0-d87e1a7
