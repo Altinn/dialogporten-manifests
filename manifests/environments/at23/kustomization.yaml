@@ -9,10 +9,10 @@ patches:
   - path: secretstore-vault-url.yaml
 images:
   - name: ghcr.io/altinn/dialogporten-webapi
-    newTag: 1.129.0-b13554b
+    newTag: 1.129.0-a6eaa5c
   - name: ghcr.io/altinn/dialogporten-graphql
-    newTag: 1.129.0-b13554b
+    newTag: 1.129.0-a6eaa5c
   - name: ghcr.io/altinn/dialogporten-service
-    newTag: 1.129.0-b13554b
+    newTag: 1.129.0-a6eaa5c
   - name: ghcr.io/altinn/dialogporten-janitor
-    newTag: 1.129.0-b13554b
+    newTag: 1.129.0-a6eaa5c
