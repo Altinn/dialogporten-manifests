@@ -6,7 +6,7 @@ resources:
 # For maintenance mode, replace ../components/maintenance with
 # ../components/maintenance-mode.
 components:
-  - ../components/maintenance-mode
+  - ../components/maintenance
 patches:
   - target:
       kind: Backend
