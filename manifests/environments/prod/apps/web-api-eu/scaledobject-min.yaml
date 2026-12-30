@@ -3,4 +3,4 @@ kind: ScaledObject
 metadata:
   name: web-api-eu
 spec:
-  minReplicaCount: 2
+  minReplicaCount: 4
